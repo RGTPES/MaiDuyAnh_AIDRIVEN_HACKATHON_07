@@ -19,4 +19,6 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
       LocalTime startTime,
       List<AppointmentStatus> statuses,
       Long id);
+
+  List<Appointment> findByAppointmentDateBetween(LocalDate from, LocalDate to);
 }

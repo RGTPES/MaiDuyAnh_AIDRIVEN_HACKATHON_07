@@ -2,6 +2,8 @@ package com.clinicq.service;
 
 import com.clinicq.dto.CheckInRequest;
 import com.clinicq.dto.CreateAppointmentRequest;
+import com.clinicq.dto.DoctorReportItem;
+import com.clinicq.dto.DoctorReportResponse;
 import com.clinicq.dto.RescheduleHistoryItem;
 import com.clinicq.dto.RescheduleRequest;
 import com.clinicq.dto.RescheduleResponse;
@@ -14,14 +16,18 @@ import com.clinicq.model.Specialty;
 import com.clinicq.repository.AppointmentRepository;
 import com.clinicq.repository.AppointmentRescheduleHistoryRepository;
 import com.clinicq.repository.DoctorRepository;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -41,6 +47,9 @@ public class AppointmentService {
   private static final int MAX_RESCHEDULE_DAYS_AHEAD = 14;
   private static final BigDecimal RESCHEDULE_RATE_SAME_DAY = new BigDecimal("0.30");
   private static final BigDecimal RESCHEDULE_RATE_SHORT_NOTICE = new BigDecimal("0.15");
+  private static final String VALID_DISCOUNT_CODE = "HEALTH10";
+  private static final BigDecimal DISCOUNT_RATE = new BigDecimal("0.10");
+  private static final int MAX_DISCOUNT_AMOUNT = 50000;
   private static final BigDecimal THOUSAND = BigDecimal.valueOf(1000);
 
   private final AppointmentRepository appointmentRepository;
@@ -267,6 +276,110 @@ public class AppointmentService {
         .stream()
         .map(RescheduleHistoryItem::from)
         .toList();
+  }
+
+  @Transactional
+  public Appointment completeAppointment(Long id, JsonNode body) {
+    int serviceFee = 0;
+    String discountCode = null;
+
+    if (body != null && !body.isNull()) {
+      if (!body.isObject()) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid JSON payload");
+      }
+      if (body.has("serviceFee")) {
+        JsonNode feeNode = body.get("serviceFee");
+        if (feeNode != null && !feeNode.isNull()) {
+          if (!feeNode.isIntegralNumber() || !feeNode.canConvertToInt()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "serviceFee must be a non-negative integer");
+          }
+          serviceFee = feeNode.intValue();
+          if (serviceFee < 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "serviceFee must be a non-negative integer");
+          }
+        }
+      }
+      if (body.has("discountCode")) {
+        JsonNode codeNode = body.get("discountCode");
+        if (codeNode != null && !codeNode.isNull()) {
+          if (!codeNode.isTextual()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid discountCode");
+          }
+          String rawCode = codeNode.textValue();
+          if (!rawCode.isEmpty()) {
+            if (!VALID_DISCOUNT_CODE.equals(rawCode)) {
+              throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid discountCode");
+            }
+            discountCode = rawCode;
+          }
+        }
+      }
+    }
+
+    Appointment appointment = appointmentRepository.findById(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Appointment not found"));
+
+    if (appointment.getStatus() != AppointmentStatus.CHECKED_IN) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only CHECKED_IN appointments can be completed");
+    }
+
+    int discountAmount = 0;
+    if (discountCode != null) {
+      BigDecimal discountable = BigDecimal.valueOf(appointment.getConsultationFee())
+          .add(BigDecimal.valueOf(serviceFee));
+      int computed = roundToNearestThousand(discountable.multiply(DISCOUNT_RATE));
+      discountAmount = Math.min(computed, MAX_DISCOUNT_AMOUNT);
+    }
+
+    int totalAmount = appointment.getConsultationFee()
+        + appointment.getRescheduleFee()
+        + serviceFee
+        - discountAmount;
+
+    appointment.setServiceFee(serviceFee);
+    appointment.setDiscountCode(discountCode);
+    appointment.setDiscountAmount(discountAmount);
+    appointment.setTotalAmount(totalAmount);
+    appointment.setCompletedDate(getToday());
+    appointment.setStatus(AppointmentStatus.COMPLETED);
+    return appointmentRepository.save(appointment);
+  }
+
+  @Transactional(readOnly = true)
+  public DoctorReportResponse getDoctorReport(String rawFrom, String rawTo) {
+    LocalDate from = parseStrictDate(rawFrom, "from");
+    LocalDate to = parseStrictDate(rawTo, "to");
+    if (from.isAfter(to)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "from must not be after to");
+    }
+
+    List<Doctor> doctors = doctorRepository.findAllByOrderByIdAsc();
+    List<Appointment> inRange = appointmentRepository.findByAppointmentDateBetween(from, to);
+
+    Map<Long, long[]> statsByDoctor = new HashMap<>();
+    for (Appointment appointment : inRange) {
+      Long doctorId = appointment.getDoctor().getId();
+      long[] counters = statsByDoctor.computeIfAbsent(doctorId, k -> new long[3]);
+      if (appointment.getStatus() == AppointmentStatus.COMPLETED) {
+        counters[0] += 1;
+        counters[2] += appointment.getTotalAmount();
+      } else if (appointment.getStatus() == AppointmentStatus.CANCELLED) {
+        counters[1] += 1;
+      }
+    }
+
+    List<DoctorReportItem> items = new ArrayList<>(doctors.size());
+    for (Doctor doctor : doctors) {
+      long[] counters = statsByDoctor.getOrDefault(doctor.getId(), new long[3]);
+      items.add(new DoctorReportItem(
+          doctor.getId(),
+          doctor.getName(),
+          doctor.getSpecialty(),
+          counters[0],
+          counters[1],
+          counters[2]));
+    }
+    return new DoctorReportResponse(from, to, items);
   }
 
   private boolean hasConflict(Long doctorId, LocalDate date, LocalTime startTime) {

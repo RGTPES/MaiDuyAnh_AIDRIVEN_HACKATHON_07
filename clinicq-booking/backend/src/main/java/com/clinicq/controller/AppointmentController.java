@@ -5,6 +5,7 @@ import com.clinicq.dto.CreateAppointmentRequest;
 import com.clinicq.dto.RescheduleHistoryItem;
 import com.clinicq.dto.RescheduleRequest;
 import com.clinicq.dto.RescheduleResponse;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.clinicq.model.Appointment;
 import com.clinicq.service.AppointmentService;
 import java.util.List;
@@ -53,5 +54,12 @@ public class AppointmentController {
   @GetMapping("/{id}/reschedule-history")
   public Map<String, List<RescheduleHistoryItem>> getRescheduleHistory(@PathVariable Long id) {
     return Map.of("history", appointmentService.getRescheduleHistory(id));
+  }
+
+  @PostMapping("/{id}/complete")
+  public Map<String, Appointment> completeAppointment(
+      @PathVariable Long id,
+      @RequestBody(required = false) JsonNode body) {
+    return Map.of("appointment", appointmentService.completeAppointment(id, body));
   }
 }
