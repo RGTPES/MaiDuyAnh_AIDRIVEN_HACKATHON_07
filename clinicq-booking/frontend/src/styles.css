@@ -43,6 +43,26 @@ button.secondary { background: #475569; margin-right: 4px; }
 button.small { padding: 5px 8px; font-size: 13px; }
 .inline-form { display: flex; align-items: center; gap: 6px; }
 .time-input { width: 68px; padding: 5px 8px; font-size: 13px; }
+.action-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sub-panel {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+.sub-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.inline-reschedule-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
 th { background: #f1f5f9; }

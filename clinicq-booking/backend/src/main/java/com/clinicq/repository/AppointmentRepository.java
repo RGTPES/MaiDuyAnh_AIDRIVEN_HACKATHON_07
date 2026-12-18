@@ -12,4 +12,11 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
 
   List<Appointment> findByDoctorIdAndAppointmentDateAndStartTimeAndStatusIn(
       Long doctorId, LocalDate appointmentDate, LocalTime startTime, List<AppointmentStatus> statuses);
+
+  boolean existsByDoctorIdAndAppointmentDateAndStartTimeAndStatusInAndIdNot(
+      Long doctorId,
+      LocalDate appointmentDate,
+      LocalTime startTime,
+      List<AppointmentStatus> statuses,
+      Long id);
 }
