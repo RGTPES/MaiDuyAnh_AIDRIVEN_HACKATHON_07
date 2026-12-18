@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import { createAppointment, fetchAppointments, fetchDoctors, fetchHealth } from "./api/appointmentsApi";
+import {
+  checkInAppointment,
+  createAppointment,
+  fetchAppointments,
+  fetchDoctors,
+  fetchHealth,
+} from "./api/appointmentsApi";
 
 const SLOT_TIMES = [
   "08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30",
@@ -20,6 +26,12 @@ const STATUS_LABELS = {
   CANCELLED: "Đã huỷ",
 };
 
+const SPECIALTY_LABELS = {
+  GENERAL: "Nội tổng quát (GENERAL)",
+  PEDIATRICS: "Nhi khoa (PEDIATRICS)",
+  DERMATOLOGY: "Da liễu (DERMATOLOGY)",
+};
+
 const money = (value) => `${Number(value || 0).toLocaleString("vi-VN")} VND`;
 
 export default function App() {
@@ -27,7 +39,8 @@ export default function App() {
   const [doctors, setDoctors] = useState([]);
   const [appointments, setAppointments] = useState([]);
   const [form, setForm] = useState(INITIAL_FORM);
-  const [filters, setFilters] = useState({ status: "", patient: "" });
+  const [filters, setFilters] = useState({ status: "", specialty: "", patient: "" });
+  const [checkInTarget, setCheckInTarget] = useState(null);
   const [banner, setBanner] = useState(null);
 
   async function refreshList(nextFilters = filters) {
@@ -63,6 +76,22 @@ export default function App() {
     const next = { ...filters, [field]: value };
     setFilters(next);
     refreshList(next);
+  }
+
+  async function handleCheckIn(event) {
+    event.preventDefault();
+    if (!checkInTarget) return;
+    try {
+      const data = await checkInAppointment(checkInTarget.id, checkInTarget.arrivalTime);
+      setBanner({
+        type: "ok",
+        text: `Đã check-in lịch #${data.appointment.id} lúc ${data.appointment.arrivalTime}`,
+      });
+      setCheckInTarget(null);
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
   }
 
   return (
@@ -112,6 +141,12 @@ export default function App() {
               <option key={value} value={value}>{label}</option>
             ))}
           </select>
+          <select value={filters.specialty} onChange={(e) => changeFilter("specialty", e.target.value)}>
+            <option value="">Tất cả chuyên khoa</option>
+            {Object.entries(SPECIALTY_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
           <input
             placeholder="Tìm tên bệnh nhân"
             value={filters.patient}
@@ -121,7 +156,16 @@ export default function App() {
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Bác sĩ</th><th>Bệnh nhân</th><th>Ngày hẹn</th><th>Giờ</th><th>Phí khám</th><th>Trạng thái</th>
+              <th>ID</th>
+              <th>Bác sĩ</th>
+              <th>Chuyên khoa</th>
+              <th>Bệnh nhân</th>
+              <th>Ngày hẹn</th>
+              <th>Giờ</th>
+              <th>Giờ đến</th>
+              <th>Phí khám</th>
+              <th>Trạng thái</th>
+              <th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -129,11 +173,50 @@ export default function App() {
               <tr key={appointment.id}>
                 <td>{appointment.id}</td>
                 <td>{appointment.doctor?.name}</td>
+                <td>{SPECIALTY_LABELS[appointment.doctor?.specialty] || appointment.doctor?.specialty || "—"}</td>
                 <td>{appointment.patientName}</td>
                 <td>{appointment.appointmentDate}</td>
                 <td>{appointment.startTime}</td>
+                <td>{appointment.arrivalTime || "—"}</td>
                 <td>{money(appointment.consultationFee)}</td>
                 <td>{STATUS_LABELS[appointment.status] || appointment.status}</td>
+                <td>
+                  {appointment.status === "BOOKED" && appointment.appointmentDate === today ? (
+                    checkInTarget?.id === appointment.id ? (
+                      <form className="inline-form" onSubmit={handleCheckIn}>
+                        <input
+                          className="time-input"
+                          type="text"
+                          placeholder="HH:mm"
+                          value={checkInTarget.arrivalTime}
+                          onChange={(e) =>
+                            setCheckInTarget({ ...checkInTarget, arrivalTime: e.target.value })
+                          }
+                        />
+                        <button className="small" type="submit">Xác nhận</button>
+                        <button
+                          className="small secondary"
+                          type="button"
+                          onClick={() => setCheckInTarget(null)}
+                        >
+                          Huỷ
+                        </button>
+                      </form>
+                    ) : (
+                      <button
+                        className="small"
+                        type="button"
+                        onClick={() =>
+                          setCheckInTarget({ id: appointment.id, arrivalTime: appointment.startTime })
+                        }
+                      >
+                        Check-in
+                      </button>
+                    )
+                  ) : (
+                    "—"
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

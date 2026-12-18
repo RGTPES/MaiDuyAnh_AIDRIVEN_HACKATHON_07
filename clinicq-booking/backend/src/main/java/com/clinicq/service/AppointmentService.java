@@ -1,16 +1,19 @@
 package com.clinicq.service;
 
+import com.clinicq.dto.CheckInRequest;
 import com.clinicq.dto.CreateAppointmentRequest;
 import com.clinicq.exception.ApiException;
 import com.clinicq.model.Appointment;
 import com.clinicq.model.AppointmentStatus;
 import com.clinicq.model.Doctor;
+import com.clinicq.model.Specialty;
 import com.clinicq.repository.AppointmentRepository;
 import com.clinicq.repository.DoctorRepository;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Locale;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -24,6 +27,7 @@ public class AppointmentService {
   /** Every status except CANCELLED keeps the doctor's slot. */
   private static final List<AppointmentStatus> SLOT_HOLDING_STATUSES =
       List.of(AppointmentStatus.BOOKED, AppointmentStatus.CHECKED_IN, AppointmentStatus.COMPLETED);
+  private static final int MAX_LATE_CHECK_IN_MINUTES = 15;
 
   private final AppointmentRepository appointmentRepository;
   private final DoctorRepository doctorRepository;
@@ -82,7 +86,8 @@ public class AppointmentService {
     return doctorRepository.findAllByOrderByIdAsc();
   }
 
-  public List<Appointment> listAppointments(String statusFilter, String patientFilter) {
+  public List<Appointment> listAppointments(
+      String statusFilter, String specialtyFilter, String patientFilter) {
     AppointmentStatus status = null;
     if (statusFilter != null && !statusFilter.isEmpty()) {
       try {
@@ -92,17 +97,60 @@ public class AppointmentService {
       }
     }
 
+    Specialty specialty = null;
+    if (specialtyFilter != null && !specialtyFilter.isEmpty()) {
+      try {
+        specialty = Specialty.valueOf(specialtyFilter);
+      } catch (IllegalArgumentException ex) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid specialty filter");
+      }
+    }
+
+    String keyword = patientFilter == null ? "" : patientFilter.trim().toLowerCase(Locale.ROOT);
+
     List<Appointment> appointments = appointmentRepository.findAllByOrderByIdAsc();
     if (status != null) {
       final AppointmentStatus targetStatus = status;
       appointments = appointments.stream().filter(a -> a.getStatus() == targetStatus).toList();
     }
-    if (patientFilter != null && !patientFilter.isEmpty()) {
+    if (specialty != null) {
+      final Specialty targetSpecialty = specialty;
       appointments = appointments.stream()
-          .filter(a -> a.getPatientName().contains(patientFilter))
+          .filter(a -> a.getDoctor().getSpecialty() == targetSpecialty)
+          .toList();
+    }
+    if (!keyword.isEmpty()) {
+      appointments = appointments.stream()
+          .filter(a -> a.getPatientName().toLowerCase(Locale.ROOT).contains(keyword))
           .toList();
     }
     return appointments;
+  }
+
+  public Appointment checkInAppointment(Long id, CheckInRequest request) {
+    if (request == null) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "arrivalTime is required");
+    }
+    LocalTime arrivalTime = parseClockTime(request.getArrivalTime(), "arrivalTime");
+    Appointment appointment = appointmentRepository.findById(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Appointment not found"));
+
+    if (appointment.getStatus() != AppointmentStatus.BOOKED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BOOKED appointments can be checked in");
+    }
+    if (!appointment.getAppointmentDate().equals(getToday())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Appointment can only be checked in on its scheduled date");
+    }
+
+    LocalTime latestAllowedArrival = appointment.getStartTime().plusMinutes(MAX_LATE_CHECK_IN_MINUTES);
+    if (arrivalTime.isAfter(latestAllowedArrival)) {
+      throw new ApiException(
+          HttpStatus.CONFLICT, "Patient arrived more than 15 minutes late; check-in rejected");
+    }
+
+    appointment.setStatus(AppointmentStatus.CHECKED_IN);
+    appointment.setArrivalTime(arrivalTime);
+    return appointmentRepository.save(appointment);
   }
 
   private boolean hasConflict(Long doctorId, LocalDate date, LocalTime startTime) {
